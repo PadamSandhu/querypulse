@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+web/node_modules/
+package-lock.json
+web/package-lock.json
+dist/
+web/dist/
+build/
+coverage/
+*.db
+*.sqlite
+*.sqlite3
+.env
+.DS_Store
