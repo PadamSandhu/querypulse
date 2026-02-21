@@ -55,3 +55,28 @@ class DiagnosticFinding(BaseModel):
     metric_value: str
 
 
+class ExistingIndexDef(BaseModel):
+    name: str
+    table: str
+    columns: list[str]
+    include_columns: list[str] = Field(default_factory=list)
+    unique: bool = False
+    predicate: Optional[str] = None
+
+
+class IndexRecommendation(BaseModel):
+    id: str
+    table: str
+    equality_columns: list[str]
+    sort_columns: list[str]
+    range_columns: list[str]
+    include_columns: list[str]
+    key_columns: list[str]
+    ddl: str
+    rationale: str
+    estimated_impact: str
+    score: int
+    covered_by_existing: bool = False
+    covering_index_name: Optional[str] = None
+
+
