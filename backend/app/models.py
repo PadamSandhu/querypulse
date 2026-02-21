@@ -80,3 +80,142 @@ class IndexRecommendation(BaseModel):
     covering_index_name: Optional[str] = None
 
 
+class ColumnDef(BaseModel):
+    name: str
+    data_type: str
+    nullable: bool = True
+    default: Optional[str] = None
+    references_table: Optional[str] = None
+    references_column: Optional[str] = None
+
+
+class TableSchema(BaseModel):
+    name: str
+    columns: list[ColumnDef]
+    indexes: list[ExistingIndexDef] = Field(default_factory=list)
+
+
+class SchemaSnapshotInput(BaseModel):
+    label: str
+    engine: EngineType = "postgres"
+    tables: list[TableSchema]
+
+
+class SchemaSnapshotRecord(BaseModel):
+    id: str
+    label: str
+    engine: EngineType
+    tables: list[TableSchema]
+    created_at: str
+
+
+class AnalyzePlanRequest(BaseModel):
+    name: str
+    engine: EngineType = "postgres"
+    sql: Optional[str] = None
+    plan_json: Optional[Any] = None
+    sqlite_ddl: Optional[str] = None
+    sqlite_seed_sql: Optional[str] = None
+    existing_indexes: list[ExistingIndexDef] = Field(default_factory=list)
+
+
+class PlanAnalysisResponse(BaseModel):
+    id: str
+    name: str
+    engine: EngineType
+    sql: Optional[str] = None
+    execution_time_ms: float
+    planning_time_ms: float
+    total_cost: float
+    total_shared_hits: int
+    total_shared_reads: int
+    root: PlanNode
+    diagnostics: list[DiagnosticFinding]
+    recommendations: list[IndexRecommendation]
+    created_at: str
+
+
+class PlanSummary(BaseModel):
+    id: str
+    name: str
+    engine: EngineType
+    execution_time_ms: float
+    total_cost: float
+    diagnostic_count: int
+    recommendation_count: int
+    created_at: str
+
+
+class PlanCompareRequest(BaseModel):
+    baseline_plan_id: Optional[str] = None
+    candidate_plan_id: Optional[str] = None
+    baseline_plan_json: Optional[Any] = None
+    candidate_plan_json: Optional[Any] = None
+    baseline_sql: Optional[str] = None
+    candidate_sql: Optional[str] = None
+    engine: EngineType = "postgres"
+
+
+class ScanTransition(BaseModel):
+    relation: str
+    baseline_node_type: str
+    candidate_node_type: str
+    regression: bool
+    cost_delta: float
+    time_delta_ms: float
+
+
+class PlanRegressionReport(BaseModel):
+    baseline_id: Optional[str] = None
+    candidate_id: Optional[str] = None
+    baseline_cost: float
+    candidate_cost: float
+    cost_delta: float
+    cost_delta_pct: float
+    baseline_time_ms: float
+    candidate_time_ms: float
+    time_delta_ms: float
+    baseline_reads: int
+    candidate_reads: int
+    buffer_reads_delta: int
+    scan_transitions: list[ScanTransition]
+    regressions: list[str]
+    improvements: list[str]
+
+
+class SchemaDriftItem(BaseModel):
+    category: Literal[
+        "index_dropped",
+        "index_modified",
+        "index_added",
+        "column_narrowed",
+        "column_widened",
+        "nullable_changed",
+        "missing_fk_index",
+        "table_added",
+        "table_dropped",
+        "column_added",
+        "column_dropped",
+    ]
+    severity: Severity
+    table: str
+    object_name: str
+    before_value: Optional[str] = None
+    after_value: Optional[str] = None
+    detail: str
+
+
+class SchemaDiffRequest(BaseModel):
+    baseline_snapshot_id: Optional[str] = None
+    candidate_snapshot_id: Optional[str] = None
+    baseline_snapshot: Optional[SchemaSnapshotInput] = None
+    candidate_snapshot: Optional[SchemaSnapshotInput] = None
+
+
+class SchemaDiffReport(BaseModel):
+    baseline_label: str
+    candidate_label: str
+    breaking_count: int
+    warning_count: int
+    info_count: int
+    items: list[SchemaDriftItem]
