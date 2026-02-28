@@ -145,3 +145,63 @@ def parse_postgres_plan(raw_payload: Any) -> ParsedPlanEnvelope:
     )
 
 
+_SCAN_RE = re.compile(
+    r"^(SCAN|SEARCH)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    r"(?:\s+AS\s+([A-Za-z_][A-Za-z0-9_]*))?"
+    r"(?:\s+USING\s+(COVERING\s+INDEX|INDEX|INTEGER\s+PRIMARY\s+KEY)\s*"
+    r"([A-Za-z_][A-Za-z0-9_]*)?(?:\s*\((.+?)\))?)?",
+    re.IGNORECASE,
+)
+_TEMP_BTREE_RE = re.compile(r"USE TEMP B-TREE FOR (ORDER BY|GROUP BY|DISTINCT)", re.IGNORECASE)
+
+
+def _classify_sqlite_detail(detail: str) -> dict[str, Any]:
+    clean = detail.strip()
+    btree_match = _TEMP_BTREE_RE.search(clean)
+    if btree_match:
+        return {
+            "node_type": "Sort",
+            "sort_method": "temp B-tree",
+            "detail": clean,
+        }
+    scan_match = _SCAN_RE.match(clean)
+    if scan_match:
+        op, table, alias, idx_kind, idx_name, cond = scan_match.groups()
+        if idx_kind:
+            kind_upper = idx_kind.upper()
+            if "COVERING" in kind_upper:
+                node_type = "Index Only Scan"
+            else:
+                node_type = "Index Scan"
+            resolved_idx = idx_name or ("PRIMARY KEY" if "PRIMARY KEY" in kind_upper else None)
+            return {
+                "node_type": node_type,
+                "relation": table,
+                "alias": alias,
+                "index_name": resolved_idx,
+                "index_cond": cond,
+                "detail": clean,
+            }
+        return {
+            "node_type": "Seq Scan" if op.upper() == "SCAN" else "Index Scan",
+            "relation": table,
+            "alias": alias,
+            "detail": clean,
+        }
+    if "CORRELATED" in clean.upper() or "SUBQUERY" in clean.upper():
+        return {"node_type": "Subquery Scan", "detail": clean}
+    if "CO-ROUTINE" in clean.upper():
+        return {"node_type": "CTE Scan", "detail": clean}
+    return {"node_type": "Result", "detail": clean}
+
+
+def _estimate_sqlite_table_rows(conn: sqlite3.Connection, table_name: str) -> int:
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", table_name):
+        return 0
+    try:
+        row = conn.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()
+        return int(row[0]) if row else 0
+    except sqlite3.Error:
+        return 0
+
+
