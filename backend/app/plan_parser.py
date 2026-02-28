@@ -52,22 +52,96 @@ def _normalize_output(value: Any) -> list[str]:
     return []
 
 
+def _sum_tree_buffers(node: PlanNode) -> tuple[int, int]:
+    hits = node.shared_hit_blocks
+    reads = node.shared_read_blocks
+    for child in node.children:
+        c_hits, c_reads = _sum_tree_buffers(child)
+        hits += c_hits
+        reads += c_reads
+    return hits, reads
+
+
 def parse_postgres_plan(raw_payload: Any) -> ParsedPlanEnvelope:
     envelope = _unwrap_postgres_payload(raw_payload)
     raw_root = envelope["Plan"]
-    node = PlanNode(
-        node_id="n1",
-        node_type=str(raw_root.get("Node Type", "Unknown")),
-        relation=raw_root.get("Relation Name"),
-        total_cost=round(float(raw_root.get("Total Cost", 0.0) or 0.0), 2),
-        plan_rows=int(raw_root.get("Plan Rows", 0) or 0),
-        actual_rows=int(raw_root.get("Actual Rows", 0) or 0),
+    counter = [0]
+
+    def walk(raw: dict[str, Any]) -> PlanNode:
+        counter[0] += 1
+        node_id = f"n{counter[0]}"
+        raw_children = raw.get("Plans") or []
+        children = [walk(c) for c in raw_children if isinstance(c, dict)]
+
+        loops = max(1, int(raw.get("Actual Loops", 1) or 1))
+        has_actual = "Actual Rows" in raw or "Actual Total Time" in raw
+        raw_plan_rows = float(raw.get("Plan Rows", 0) or 0)
+        raw_actual_rows = float(raw.get("Actual Rows", raw_plan_rows) or 0)
+        skew = round(raw_actual_rows / max(1.0, raw_plan_rows), 2) if has_actual else 1.0
+
+        actual_rows_total = int(round(raw_actual_rows * loops))
+        plan_rows_total = int(round(raw_plan_rows * loops))
+        total_cost = round(float(raw.get("Total Cost", 0.0) or 0.0), 2)
+        startup_cost = round(float(raw.get("Startup Cost", 0.0) or 0.0), 2)
+
+        raw_time = float(raw.get("Actual Total Time", 0.0) or 0.0)
+        actual_time_ms = round(raw_time * loops, 3)
+
+        child_cost_sum = sum(c.total_cost for c in children)
+        child_time_sum = sum(c.actual_total_time_ms for c in children)
+
+        exclusive_cost = max(0.0, round(total_cost - child_cost_sum, 2))
+        exclusive_time_ms = max(0.0, round(actual_time_ms - child_time_sum, 3))
+
+        return PlanNode(
+            node_id=node_id,
+            node_type=str(raw.get("Node Type", "Unknown")),
+            relation=raw.get("Relation Name"),
+            alias=raw.get("Alias"),
+            index_name=raw.get("Index Name"),
+            startup_cost=startup_cost,
+            total_cost=total_cost,
+            exclusive_cost=exclusive_cost,
+            plan_rows=plan_rows_total,
+            actual_rows=actual_rows_total,
+            actual_loops=loops,
+            actual_total_time_ms=actual_time_ms,
+            exclusive_time_ms=exclusive_time_ms,
+            row_skew=skew,
+            shared_hit_blocks=int(raw.get("Shared Hit Blocks", 0) or 0),
+            shared_read_blocks=int(raw.get("Shared Read Blocks", 0) or 0),
+            shared_dirtied_blocks=int(raw.get("Shared Dirtied Blocks", 0) or 0),
+            temp_read_blocks=int(raw.get("Temp Read Blocks", 0) or 0),
+            temp_written_blocks=int(raw.get("Temp Written Blocks", 0) or 0),
+            heap_fetches=int(raw.get("Heap Fetches", 0) or 0),
+            rows_removed_by_filter=int(raw.get("Rows Removed by Filter", 0) or 0),
+            filter_expr=raw.get("Filter"),
+            index_cond=raw.get("Index Cond"),
+            hash_cond=raw.get("Hash Cond"),
+            join_type=raw.get("Join Type"),
+            sort_key=_normalize_sort_key(raw.get("Sort Key")),
+            sort_method=raw.get("Sort Method"),
+            sort_space_type=raw.get("Sort Space Type"),
+            sort_space_used_kb=int(raw.get("Sort Space Used", 0) or 0),
+            output_columns=_normalize_output(raw.get("Output")),
+            detail=raw.get("Subplan Name") or raw.get("Strategy"),
+            children=children,
+        )
+
+    root = walk(raw_root)
+    planning_time = round(float(envelope.get("Planning Time", 0.0) or 0.0), 3)
+    execution_time = round(
+        float(envelope.get("Execution Time", root.actual_total_time_ms) or 0.0),
+        3,
     )
+    total_hits, total_reads = _sum_tree_buffers(root)
     return ParsedPlanEnvelope(
-        root=node,
-        execution_time_ms=round(float(envelope.get("Execution Time", 0.0) or 0.0), 3),
-        planning_time_ms=round(float(envelope.get("Planning Time", 0.0) or 0.0), 3),
-        total_cost=node.total_cost,
-        total_shared_hits=0,
-        total_shared_reads=0,
+        root=root,
+        execution_time_ms=execution_time,
+        planning_time_ms=planning_time,
+        total_cost=root.total_cost,
+        total_shared_hits=total_hits,
+        total_shared_reads=total_reads,
     )
+
+
