@@ -130,16 +130,6 @@ def _extract_sql_signals(
     if where_match:
         _extract_predicates_from_expr(where_match.group(1), alias_to_table, default_table, profiles)
 
-    group_match = _GROUP_BY_RE.search(sql)
-    if group_match:
-        for item in group_match.group(1).split(","):
-            m = _QUALIFIED_COL_RE.search(item.strip())
-            if m:
-                qualifier, col = m.groups()
-                tbl = alias_to_table.get(qualifier, qualifier) if qualifier else default_table
-                if tbl and tbl in profiles:
-                    _append_unique(profiles[tbl].sort, col)
-
     order_match = _ORDER_BY_RE.search(sql)
     if order_match:
         for item in order_match.group(1).split(","):
@@ -251,13 +241,6 @@ def recommend_indexes(
                 prof.impact_score += 25
                 prof.reasons.append("removes external disk sort")
 
-        if node.hash_cond:
-            for qual, col in _QUALIFIED_COL_RE.findall(_strip_string_literals(node.hash_cond)):
-                if qual and qual in alias_to_table:
-                    tbl = alias_to_table[qual]
-                    if tbl in profiles:
-                        _append_unique(profiles[tbl].equality, col)
-
         is_sort = node.node_type == "Sort"
         is_disk = is_sort and bool(
             (node.sort_method and "external" in node.sort_method.lower())
@@ -290,10 +273,12 @@ def recommend_indexes(
         seen_signatures.add(sig)
 
         include_cols = [c for c in prof.include if c not in key_columns][:4]
-        covering_name = None
+        covered, covering_name = is_prefix_covered(key_columns, include_cols, existing, table)
+        if covered:
+            continue
 
         idx_suffix = "_".join(key_columns[:4])
-        idx_name = f"idx_{table}_{idx_suffix}"[:63]
+        idx_name = f"idx_{table}_{idx_suffix}"
         key_sql = ", ".join(key_columns)
         ddl = f"CREATE INDEX CONCURRENTLY {idx_name} ON {table} ({key_sql})"
         if include_cols:
