@@ -59,19 +59,6 @@ def _classify_type_change(before_type: str, after_type: str) -> Optional[str]:
     if bm and a == "text":
         return "column_widened"
 
-    bn = _NUMERIC_RE.match(b)
-    an = _NUMERIC_RE.match(a)
-    if bn and an:
-        bp, bs = int(bn.group(1)), int(bn.group(2) or 0)
-        ap, as_ = int(an.group(1)), int(an.group(2) or 0)
-        if ap < bp or as_ < bs:
-            return "column_narrowed"
-        if ap > bp or as_ > bs:
-            return "column_widened"
-
-    if "timestamptz" in b and "timestamp" in a and "tz" not in a and "time zone" not in a:
-        return "column_narrowed"
-
     return "column_narrowed"
 
 
@@ -184,6 +171,86 @@ def diff_schemas(
                         detail=f"Added column {tname}.{cname} ({ccol.data_type}).",
                     )
                 )
+
+        bidxs: dict[str, ExistingIndexDef] = {i.name: i for i in btable.indexes}
+        cidxs: dict[str, ExistingIndexDef] = {i.name: i for i in ctable.indexes}
+
+        for iname, bidx in bidxs.items():
+            if iname not in cidxs:
+                items.append(
+                    SchemaDriftItem(
+                        category="index_dropped",
+                        severity="critical",
+                        table=tname,
+                        object_name=iname,
+                        before_value=_format_index(bidx),
+                        after_value="dropped",
+                        detail=f"Index {iname} on {tname} was dropped; queries relying on ({', '.join(bidx.columns)}) may regress to sequential scans.",
+                    )
+                )
+            else:
+                cidx = cidxs[iname]
+                if bidx.columns != cidx.columns or bidx.include_columns != cidx.include_columns:
+                    items.append(
+                        SchemaDriftItem(
+                            category="index_modified",
+                            severity="warning",
+                            table=tname,
+                            object_name=iname,
+                            before_value=_format_index(bidx),
+                            after_value=_format_index(cidx),
+                            detail=f"Index {iname} definition changed on {tname}.",
+                        )
+                    )
+
+        for iname, cidx in cidxs.items():
+            if iname not in bidxs:
+                items.append(
+                    SchemaDriftItem(
+                        category="index_added",
+                        severity="info",
+                        table=tname,
+                        object_name=iname,
+                        before_value=None,
+                        after_value=_format_index(cidx),
+                        detail=f"Added index {iname} on {tname}.",
+                    )
+                )
+
+    for tname, ctable in cand_tables.items():
+        if tname not in base_tables:
+            items.append(
+                SchemaDriftItem(
+                    category="table_added",
+                    severity="info",
+                    table=tname,
+                    object_name=tname,
+                    before_value=None,
+                    after_value="created",
+                    detail=f"Added table {tname} with {len(ctable.columns)} columns.",
+                )
+            )
+
+        leading_indexed = {idx.columns[0].lower() for idx in ctable.indexes if idx.columns}
+        for col in ctable.columns:
+            if col.references_table and col.name.lower() not in leading_indexed:
+                items.append(
+                    SchemaDriftItem(
+                        category="missing_fk_index",
+                        severity="warning",
+                        table=tname,
+                        object_name=col.name,
+                        before_value=f"FK -> {col.references_table}.{col.references_column or 'id'}",
+                        after_value="unindexed",
+                        detail=(
+                            f"Foreign key {tname}.{col.name} -> {col.references_table} has no leading B-tree index; "
+                            "parent deletes and join lookups may trigger full table scans."
+                        ),
+                    )
+                )
+
+    severity_rank = {"critical": 0, "warning": 1, "info": 2}
+    items.sort(key=lambda item: (severity_rank[item.severity], item.table, item.object_name))
 
     return SchemaDiffReport(
         baseline_label=baseline.label,
