@@ -89,6 +89,24 @@ def compare_plans(
                 f"Scan upgrade on {b_node.relation or rel}: {b_node.node_type} -> {c_node.node_type}"
             )
 
+    if cost_delta > 0 and (cost_delta_pct >= 15.0 or cost_delta >= 100.0):
+        regressions.append(f"Planner cost increased by {cost_delta} ({cost_delta_pct}%)")
+    elif cost_delta < 0 and (abs(cost_delta_pct) >= 10.0 or abs(cost_delta) >= 50.0):
+        improvements.append(f"Planner cost decreased by {abs(cost_delta)} ({abs(cost_delta_pct)}%)")
+
+    if time_delta > 0 and (baseline_time_ms == 0 or time_delta / max(0.1, baseline_time_ms) >= 0.15):
+        regressions.append(f"Execution latency increased by {time_delta} ms")
+
+
+    if reads_delta > 0 and (reads_delta >= 50 or reads_delta > max(10, int(baseline_reads * 0.5))):
+        regressions.append(f"Shared buffer reads spiked by +{reads_delta} blocks")
+
+
+    if not _has_disk_sort(baseline_root) and _has_disk_sort(candidate_root):
+        regressions.append("Candidate plan introduced an external disk sort")
+    elif _has_disk_sort(baseline_root) and not _has_disk_sort(candidate_root):
+        improvements.append("Candidate plan eliminated external disk sort")
+
     return PlanRegressionReport(
         baseline_id=baseline_id,
         candidate_id=candidate_id,
