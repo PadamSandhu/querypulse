@@ -113,3 +113,36 @@ class QueryPulseStore:
             return None
         return PlanAnalysisResponse.model_validate_json(row["payload_json"])
 
+    def save_schema_snapshot(self, record: SchemaSnapshotRecord) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO schema_snapshots (id, label, engine, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    record.id,
+                    record.label,
+                    record.engine,
+                    record.model_dump_json(),
+                    record.created_at,
+                ),
+            )
+
+    def list_schema_snapshots(self, limit: int = 50) -> list[SchemaSnapshotRecord]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM schema_snapshots ORDER BY created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [SchemaSnapshotRecord.model_validate_json(row["payload_json"]) for row in rows]
+
+    def get_schema_snapshot(self, snapshot_id: str) -> Optional[SchemaSnapshotRecord]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json FROM schema_snapshots WHERE id = ?",
+                (snapshot_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return SchemaSnapshotRecord.model_validate_json(row["payload_json"])
