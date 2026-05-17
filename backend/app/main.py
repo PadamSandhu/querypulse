@@ -36,6 +36,13 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
     store = QueryPulseStore(resolved_db)
 
     application = FastAPI(title="QueryPulse", version="0.1.0")
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     application.state.store = store
 
     @application.get("/api/health")
@@ -165,10 +172,6 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         store.save_schema_snapshot(record)
         return record
 
-    @application.get("/api/schema/snapshots", response_model=list[SchemaSnapshotRecord])
-    def list_schema_snapshots() -> list[SchemaSnapshotRecord]:
-        return store.list_schema_snapshots()
-
     @application.post("/api/schema/diff", response_model=SchemaDiffReport)
     def diff_schema_endpoint(payload: SchemaDiffRequest) -> SchemaDiffReport:
         baseline: Optional[SchemaSnapshotInput] = payload.baseline_snapshot
@@ -190,6 +193,10 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="Provide both baseline and candidate snapshots or IDs")
 
         return diff_schemas(baseline, candidate)
+
+    dist_dir = Path(__file__).resolve().parents[2] / "web" / "dist"
+    if dist_dir.is_dir():
+        application.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="static")
 
     return application
 
