@@ -245,3 +245,226 @@ def test_index_advisor_deduplicates_prefix_covered_indexes() -> None:
     assert all(r.table != "orders" for r in recs)
 
 
+def test_schema_drift_detects_narrowing_nullable_dropped_index_and_missing_fk() -> None:
+    baseline = SchemaSnapshotInput(
+        label="v1",
+        engine="postgres",
+        tables=[
+            TableSchema(
+                name="shipments",
+                columns=[
+                    ColumnDef(name="id", data_type="bigint", nullable=False),
+                    ColumnDef(name="order_id", data_type="bigint", nullable=False, references_table="orders", references_column="id"),
+                    ColumnDef(name="tracking_code", data_type="varchar(128)", nullable=True),
+                    ColumnDef(name="weight_grams", data_type="bigint", nullable=False),
+                ],
+                indexes=[
+                    ExistingIndexDef(name="idx_shipments_order_id", table="shipments", columns=["order_id"]),
+                    ExistingIndexDef(name="idx_shipments_tracking", table="shipments", columns=["tracking_code"]),
+                ],
+            )
+        ],
+    )
+    candidate = SchemaSnapshotInput(
+        label="v2",
+        engine="postgres",
+        tables=[
+            TableSchema(
+                name="shipments",
+                columns=[
+                    ColumnDef(name="id", data_type="bigint", nullable=False),
+                    ColumnDef(name="order_id", data_type="bigint", nullable=False, references_table="orders", references_column="id"),
+                    ColumnDef(name="tracking_code", data_type="varchar(64)", nullable=False),
+                    ColumnDef(name="weight_grams", data_type="integer", nullable=False),
+                ],
+                indexes=[
+                    ExistingIndexDef(name="idx_shipments_tracking", table="shipments", columns=["tracking_code"], unique=True),
+                ],
+            )
+        ],
+    )
+    report = diff_schemas(baseline, candidate)
+    categories = {item.category for item in report.items}
+    assert "index_dropped" in categories
+    assert "index_modified" in categories
+    assert "column_narrowed" in categories
+    assert "nullable_changed" in categories
+    assert "missing_fk_index" in categories
+    assert report.breaking_count >= 3
+
+
+def test_schema_drift_widening_is_info() -> None:
+    baseline = SchemaSnapshotInput(
+        label="a",
+        tables=[TableSchema(name="webhooks", columns=[ColumnDef(name="payload", data_type="varchar(256)")])],
+    )
+    candidate = SchemaSnapshotInput(
+        label="b",
+        tables=[TableSchema(name="webhooks", columns=[ColumnDef(name="payload", data_type="text")])],
+    )
+    report = diff_schemas(baseline, candidate)
+    assert report.breaking_count == 0
+    assert report.items[0].category == "column_widened"
+    assert report.items[0].severity == "info"
+
+
+def test_plan_diff_detects_scan_regression_and_buffer_spike() -> None:
+    baseline = parse_postgres_plan(
+        {
+            "Plan": {
+                "Node Type": "Index Scan",
+                "Relation Name": "orders",
+                "Index Name": "idx_orders_status",
+                "Total Cost": 42.5,
+                "Plan Rows": 120,
+                "Actual Rows": 115,
+                "Actual Total Time": 1.8,
+                "Shared Hit Blocks": 90,
+                "Shared Read Blocks": 4,
+            },
+            "Execution Time": 1.9,
+        }
+    )
+    candidate = parse_postgres_plan(
+        {
+            "Plan": {
+                "Node Type": "Seq Scan",
+                "Relation Name": "orders",
+                "Total Cost": 4890.0,
+                "Plan Rows": 120,
+                "Actual Rows": 115,
+                "Actual Total Time": 58.4,
+                "Shared Hit Blocks": 120,
+                "Shared Read Blocks": 780,
+            },
+            "Execution Time": 59.1,
+        }
+    )
+    report = compare_plans(
+        baseline.root,
+        candidate.root,
+        baseline.execution_time_ms,
+        candidate.execution_time_ms,
+        baseline.total_shared_reads,
+        candidate.total_shared_reads,
+    )
+    assert report.cost_delta > 4800
+    assert report.buffer_reads_delta == 776
+    assert report.scan_transitions[0].regression is True
+    assert report.scan_transitions[0].baseline_node_type == "Index Scan"
+    assert report.scan_transitions[0].candidate_node_type == "Seq Scan"
+    assert any("Scan regression on orders" in r for r in report.regressions)
+
+
+def test_api_end_to_end_routes(tmp_path: Path) -> None:
+    app = create_app(str(tmp_path / "test_qp.db"))
+    client = TestClient(app)
+
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+
+    analyze_pg = client.post(
+        "/api/plans/analyze",
+        json={
+            "name": "Orders Tenant Report",
+            "engine": "postgres",
+            "sql": "SELECT o.id, o.total_cents FROM orders o WHERE o.tenant_id = 88 AND o.status = 'settled' ORDER BY o.created_at DESC",
+            "plan_json": _sample_pg_plan(),
+        },
+    )
+    assert analyze_pg.status_code == 200
+    pg_data = analyze_pg.json()
+    assert pg_data["id"].startswith("plan_")
+    assert len(pg_data["diagnostics"]) >= 4
+    assert len(pg_data["recommendations"]) >= 1
+
+    analyze_sqlite = client.post(
+        "/api/plans/analyze",
+        json={
+            "name": "SQLite Shipments Scan",
+            "engine": "sqlite",
+            "sql": "SELECT id, carrier FROM shipments WHERE status = 'pending' ORDER BY created_at",
+            "sqlite_ddl": "CREATE TABLE shipments (id INTEGER PRIMARY KEY, status TEXT, carrier TEXT, created_at TEXT);",
+            "sqlite_seed_sql": "INSERT INTO shipments VALUES (1, 'pending', 'UPS', '2026-05-01');",
+        },
+    )
+    assert analyze_sqlite.status_code == 200
+    sqlite_data = analyze_sqlite.json()
+    assert sqlite_data["engine"] == "sqlite"
+
+    listed = client.get("/api/plans")
+    assert listed.status_code == 200
+    assert len(listed.json()) == 2
+
+    fetched = client.get(f"/api/plans/{pg_data['id']}")
+    assert fetched.status_code == 200
+    assert fetched.json()["name"] == "Orders Tenant Report"
+
+    missing = client.get("/api/plans/plan_does_not_exist")
+    assert missing.status_code == 404
+
+    compared = client.post(
+        "/api/plans/compare",
+        json={
+            "baseline_plan_id": sqlite_data["id"],
+            "candidate_plan_id": pg_data["id"],
+        },
+    )
+    assert compared.status_code == 200
+    assert compared.json()["cost_delta"] > 0
+
+    snap1 = client.post(
+        "/api/schema/snapshots",
+        json={
+            "label": "v1",
+            "engine": "postgres",
+            "tables": [
+                {
+                    "name": "accounts",
+                    "columns": [{"name": "id", "data_type": "bigint", "nullable": False}],
+                    "indexes": [{"name": "idx_accounts_id", "table": "accounts", "columns": ["id"]}],
+                }
+            ],
+        },
+    )
+    snap2 = client.post(
+        "/api/schema/snapshots",
+        json={
+            "label": "v2",
+            "engine": "postgres",
+            "tables": [
+                {
+                    "name": "accounts",
+                    "columns": [{"name": "id", "data_type": "integer", "nullable": False}],
+                    "indexes": [],
+                }
+            ],
+        },
+    )
+    assert snap1.status_code == 200 and snap2.status_code == 200
+
+    diff_resp = client.post(
+        "/api/schema/diff",
+        json={
+            "baseline_snapshot_id": snap1.json()["id"],
+            "candidate_snapshot_id": snap2.json()["id"],
+        },
+    )
+    assert diff_resp.status_code == 200
+    diff_body = diff_resp.json()
+    assert diff_body["breaking_count"] == 2
+    assert {item["category"] for item in diff_body["items"]} == {"column_narrowed", "index_dropped"}
+
+
+def test_api_bad_requests_return_400(tmp_path: Path) -> None:
+    app = create_app(str(tmp_path / "bad_qp.db"))
+    client = TestClient(app)
+
+    resp1 = client.post("/api/plans/analyze", json={"name": "Bad PG", "engine": "postgres", "plan_json": "{bad"})
+    assert resp1.status_code == 400
+
+    resp2 = client.post("/api/plans/analyze", json={"name": "Bad SQLite", "engine": "sqlite", "sql": "SELECT * FROM missing_tbl"})
+    assert resp2.status_code == 400
+
+
