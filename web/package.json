@@ -1,0 +1,26 @@
+{
+  "name": "querypulse-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "clsx": "2.1.1"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "@vitejs/plugin-react": "5.1.3",
+    "vitest": "4.0.18",
+    "@types/node": "24.10.0",
+    "@types/react": "19.2.13",
+    "@types/react-dom": "19.2.3"
+  }
+}
