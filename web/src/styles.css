@@ -652,3 +652,102 @@ textarea {
   grid-template-columns: 1fr 1fr;
 }
 
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(480px, 75vh);
+  container-type: inline-size;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.84rem;
+}
+
+thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: #0d1422;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+tbody th {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.drift-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.drift-counts {
+  display: flex;
+  gap: 8px;
+}
+
+.diff-bullets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.bullet-card {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.bullet-card h3 {
+  margin: 0 0 8px;
+  font-size: 0.92rem;
+}
+
+.text-danger {
+  color: #fca5a5;
+}
+
+.text-ok {
+  color: #6ee7b7;
+}
+
+.error-banner {
+  background: var(--danger-dim);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+.empty-hint {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 980px) {
+  .input-grid,
+  .workspace-split,
+  .sqlite-inputs,
+  .compare-controls,
+  .schema-editor-grid {
+    grid-template-columns: 1fr;
+  }
+}
