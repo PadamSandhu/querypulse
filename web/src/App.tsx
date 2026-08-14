@@ -423,21 +423,6 @@ export default function App() {
         </div>
 
         <div className="topbar-controls">
-          {savedPlans.length > 0 && (
-            <select
-              aria-label="Load saved plan snapshot"
-              className="saved-plan-select"
-              value=""
-              onChange={(e) => void handleLoadSavedPlan(e.target.value)}
-            >
-              <option value="">Saved Plans ({savedPlans.length})</option>
-              {savedPlans.map((item) => (
-                <option key={item.id} value={item.id}>
-                  [{item.engine}] {item.name} ({item.execution_time_ms} ms)
-                </option>
-              ))}
-            </select>
-          )}
           <span className={clsx("status-pill", apiStatus)}>
             API: {apiStatus === "checking" ? "checking" : apiStatus}
           </span>
@@ -616,7 +601,23 @@ export default function App() {
           </div>
         </section>
 
+        <section
+          role="tabpanel"
+          aria-labelledby="tab-diff"
+          hidden={activeTab !== "diff"}
+          className="tabpanel"
+        >
+          <PlanRegressionDiff plans={savedPlans} />
+        </section>
 
+        <section
+          role="tabpanel"
+          aria-labelledby="tab-drift"
+          hidden={activeTab !== "drift"}
+          className="tabpanel"
+        >
+          <SchemaDriftTable />
+        </section>
       </main>
     </div>
   );
