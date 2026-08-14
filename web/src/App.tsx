@@ -295,20 +295,328 @@ export const INITIAL_ANALYSIS: PlanAnalysisResponse = {
   ],
 };
 
+type ActiveTab = "inspector" | "diff" | "drift";
+
+function findNodeById(root: PlanNode, nodeId: string): PlanNode {
+  const flat = flattenPlanTree(root);
+  return flat.find((r) => r.node.node_id === nodeId)?.node ?? root;
+}
+
 export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>("inspector");
+  const [apiStatus, setApiStatus] = useState<"online" | "offline" | "checking">("checking");
+  const [planName, setPlanName] = useState("Merchant Settled Orders Report");
+  const [engine, setEngine] = useState<EngineType>("postgres");
+  const [sqlInput, setSqlInput] = useState(SAMPLE_PG_SQL);
+  const [planJsonInput, setPlanJsonInput] = useState(SAMPLE_PG_JSON);
+  const [sqliteDdl, setSqliteDdl] = useState(SAMPLE_SQLITE_DDL);
+  const [sqliteSeed, setSqliteSeed] = useState(SAMPLE_SQLITE_SEED);
+  const [analysis, setAnalysis] = useState<PlanAnalysisResponse>(INITIAL_ANALYSIS);
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(INITIAL_ANALYSIS.root.node_id);
+  const [savedPlans, setSavedPlans] = useState<PlanSummary[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    checkHealth()
+      .then(() => {
+        if (active) {
+          setApiStatus("online");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setApiStatus("offline");
+        }
+      });
+
+    listPlans()
+      .then((items) => {
+        if (active) {
+          setSavedPlans(items);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function switchEngine(nextEngine: EngineType) {
+    setEngine(nextEngine);
+    setErrorMessage(null);
+    if (nextEngine === "sqlite") {
+      setPlanName("Warehouse In-Transit Shipments");
+      setSqlInput(SAMPLE_SQLITE_SQL);
+    } else {
+      setPlanName("Merchant Settled Orders Report");
+      setSqlInput(SAMPLE_PG_SQL);
+      setPlanJsonInput(SAMPLE_PG_JSON);
+    }
+  }
+
+  async function handleAnalyze() {
+    setSubmitting(true);
+    setErrorMessage(null);
+    try {
+      const result = await analyzePlan(
+        engine === "postgres"
+          ? {
+              name: planName,
+              engine: "postgres",
+              sql: sqlInput,
+              plan_json: JSON.parse(planJsonInput),
+            }
+          : {
+              name: planName,
+              engine: "sqlite",
+              sql: sqlInput,
+              sqlite_ddl: sqliteDdl,
+              sqlite_seed_sql: sqliteSeed,
+            }
+      );
+      setAnalysis(result);
+      setSelectedNodeId(result.root.node_id);
+      const updated = await listPlans();
+      setSavedPlans(updated);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to analyze execution plan");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleLoadSavedPlan(planId: string) {
+    if (!planId) {
+      return;
+    }
+    setErrorMessage(null);
+    try {
+      const loaded = await getPlan(planId);
+      setAnalysis(loaded);
+      setSelectedNodeId(loaded.root.node_id);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to load saved plan");
+    }
+  }
+
+  const selectedNode = findNodeById(analysis.root, selectedNodeId);
+  const totalBuffers = analysis.total_shared_hits + analysis.total_shared_reads;
+  const hitRatio =
+    totalBuffers > 0
+      ? `${((analysis.total_shared_hits / totalBuffers) * 100).toFixed(1)}%`
+      : "N/A";
+
   return (
     <div className="app-shell">
       <header className="topbar">
-        <h1>QueryPulse</h1>
+        <div className="brand-block">
+          <div className="brand-mark">QP</div>
+          <div>
+            <h1>QueryPulse</h1>
+            <p className="brand-tagline">
+              SQL Execution-Plan Visualizer · ESR Index Advisor · Schema Drift Analyzer
+            </p>
+          </div>
+        </div>
+
+        <div className="topbar-controls">
+          {savedPlans.length > 0 && (
+            <select
+              aria-label="Load saved plan snapshot"
+              className="saved-plan-select"
+              value=""
+              onChange={(e) => void handleLoadSavedPlan(e.target.value)}
+            >
+              <option value="">Saved Plans ({savedPlans.length})</option>
+              {savedPlans.map((item) => (
+                <option key={item.id} value={item.id}>
+                  [{item.engine}] {item.name} ({item.execution_time_ms} ms)
+                </option>
+              ))}
+            </select>
+          )}
+          <span className={clsx("status-pill", apiStatus)}>
+            API: {apiStatus === "checking" ? "checking" : apiStatus}
+          </span>
+        </div>
       </header>
+
+      <nav className="tab-nav" aria-label="Workbench Views">
+        <div role="tablist" aria-label="QueryPulse Modules" className="tablist">
+          <button
+            id="tab-inspector"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "inspector"}
+            className={clsx("tab-btn", activeTab === "inspector" && "active")}
+            onClick={() => setActiveTab("inspector")}
+          >
+            Plan Inspector &amp; Index Advisor
+          </button>
+          <button
+            id="tab-diff"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "diff"}
+            className={clsx("tab-btn", activeTab === "diff" && "active")}
+            onClick={() => setActiveTab("diff")}
+          >
+            Plan Regression Diff
+          </button>
+          <button
+            id="tab-drift"
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "drift"}
+            className={clsx("tab-btn", activeTab === "drift" && "active")}
+            onClick={() => setActiveTab("drift")}
+          >
+            Schema Drift Analyzer
+          </button>
+        </div>
+      </nav>
+
       <main className="main-content">
-        <PlanTreeCanvas
-          root={INITIAL_ANALYSIS.root}
-          executionTimeMs={INITIAL_ANALYSIS.execution_time_ms}
-          selectedNodeId={INITIAL_ANALYSIS.root.node_id}
-          diagnostics={INITIAL_ANALYSIS.diagnostics}
-          onSelectNode={() => {}}
-        />
+        <section
+          role="tabpanel"
+          aria-labelledby="tab-inspector"
+          hidden={activeTab !== "inspector"}
+          className="tabpanel"
+        >
+          <section className="panel input-panel" aria-label="Plan Input">
+            <div className="input-toolbar">
+              <div className="engine-toggle" role="group" aria-label="SQL Engine">
+                <button
+                  type="button"
+                  className={clsx("seg-btn", engine === "postgres" && "active")}
+                  onClick={() => switchEngine("postgres")}
+                >
+                  PostgreSQL EXPLAIN JSON
+                </button>
+                <button
+                  type="button"
+                  className={clsx("seg-btn", engine === "sqlite" && "active")}
+                  onClick={() => switchEngine("sqlite")}
+                >
+                  SQLite Live EXPLAIN
+                </button>
+              </div>
+
+              <div className="name-and-submit">
+                <input
+                  type="text"
+                  aria-label="Analysis Name"
+                  value={planName}
+                  onChange={(e) => setPlanName(e.target.value)}
+                  placeholder="Snapshot name"
+                />
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={() => void handleAnalyze()}
+                  disabled={submitting}
+                >
+                  {submitting ? "Analyzing..." : "Analyze Execution Plan"}
+                </button>
+              </div>
+            </div>
+
+            <div className="input-grid">
+              <label className="field-group">
+                <span>SQL Query (used for predicate &amp; ESR index column extraction)</span>
+                <textarea
+                  rows={engine === "postgres" ? 4 : 3}
+                  value={sqlInput}
+                  onChange={(e) => setSqlInput(e.target.value)}
+                  spellCheck={false}
+                />
+              </label>
+
+              {engine === "postgres" ? (
+                <label className="field-group">
+                  <span>EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) Output</span>
+                  <textarea
+                    rows={6}
+                    value={planJsonInput}
+                    onChange={(e) => setPlanJsonInput(e.target.value)}
+                    spellCheck={false}
+                  />
+                </label>
+              ) : (
+                <div className="sqlite-inputs">
+                  <label className="field-group">
+                    <span>SQLite DDL</span>
+                    <textarea
+                      rows={4}
+                      value={sqliteDdl}
+                      onChange={(e) => setSqliteDdl(e.target.value)}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="field-group">
+                    <span>Seed Data SQL</span>
+                    <textarea
+                      rows={4}
+                      value={sqliteSeed}
+                      onChange={(e) => setSqliteSeed(e.target.value)}
+                      spellCheck={false}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            {errorMessage && <p className="error-banner">{errorMessage}</p>}
+          </section>
+
+          <section className="kpi-grid" aria-label="Plan Metrics Summary">
+            <div className="kpi-card">
+              <span className="kpi-label">Execution Time</span>
+              <strong className="mono-metric">{analysis.execution_time_ms.toFixed(2)} ms</strong>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Planning Time</span>
+              <strong className="mono-metric">{analysis.planning_time_ms.toFixed(2)} ms</strong>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Planner Total Cost</span>
+              <strong className="mono-metric">{analysis.total_cost.toLocaleString()}</strong>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Buffer Cache Hit</span>
+              <strong className="mono-metric">{hitRatio}</strong>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Hotspots / DDL</span>
+              <strong className="mono-metric">
+                {analysis.diagnostics.length} alerts · {analysis.recommendations.length} indexes
+              </strong>
+            </div>
+          </section>
+
+          <div className="workspace-split">
+            <PlanTreeCanvas
+              root={analysis.root}
+              executionTimeMs={analysis.execution_time_ms}
+              selectedNodeId={selectedNode.node_id}
+              diagnostics={analysis.diagnostics}
+              onSelectNode={setSelectedNodeId}
+            />
+            <div className="right-rail">
+              <NodeHotspotCard
+                node={selectedNode}
+                diagnostics={analysis.diagnostics}
+                onSelectNode={setSelectedNodeId}
+              />
+              <IndexAdvisorPanel recommendations={analysis.recommendations} />
+            </div>
+          </div>
+        </section>
+
+
       </main>
     </div>
   );
