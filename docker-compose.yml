@@ -1,0 +1,12 @@
+services:
+  querypulse:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - QUERYPULSE_DB_PATH=/data/querypulse.db
+    volumes:
+      - querypulse_data:/data
+
+volumes:
+  querypulse_data:
