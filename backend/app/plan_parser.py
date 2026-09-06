@@ -74,9 +74,10 @@ def parse_postgres_plan(raw_payload: Any) -> ParsedPlanEnvelope:
         children = [walk(c) for c in raw_children if isinstance(c, dict)]
 
         loops = max(1, int(raw.get("Actual Loops", 1) or 1))
+        has_actual = "Actual Rows" in raw or "Actual Total Time" in raw
         raw_plan_rows = float(raw.get("Plan Rows", 0) or 0)
         raw_actual_rows = float(raw.get("Actual Rows", raw_plan_rows) or 0)
-        skew = round(raw_actual_rows / max(1.0, raw_plan_rows), 2)
+        skew = round(raw_actual_rows / max(1.0, raw_plan_rows), 2) if has_actual else 1.0
 
         actual_rows_total = int(round(raw_actual_rows * loops))
         plan_rows_total = int(round(raw_plan_rows * loops))
@@ -123,7 +124,7 @@ def parse_postgres_plan(raw_payload: Any) -> ParsedPlanEnvelope:
             sort_space_type=raw.get("Sort Space Type"),
             sort_space_used_kb=int(raw.get("Sort Space Used", 0) or 0),
             output_columns=_normalize_output(raw.get("Output")),
-            detail=raw.get("Strategy"),
+            detail=raw.get("Subplan Name") or raw.get("Strategy"),
             children=children,
         )
 
