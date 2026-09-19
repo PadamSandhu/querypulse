@@ -188,6 +188,10 @@ def _classify_sqlite_detail(detail: str) -> dict[str, Any]:
             "alias": alias,
             "detail": clean,
         }
+    if "CORRELATED" in clean.upper() or "SUBQUERY" in clean.upper():
+        return {"node_type": "Subquery Scan", "detail": clean}
+    if "CO-ROUTINE" in clean.upper():
+        return {"node_type": "CTE Scan", "detail": clean}
     return {"node_type": "Result", "detail": clean}
 
 
