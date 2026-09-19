@@ -196,6 +196,8 @@ def _classify_sqlite_detail(detail: str) -> dict[str, Any]:
 
 
 def _estimate_sqlite_table_rows(conn: sqlite3.Connection, table_name: str) -> int:
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", table_name):
+        return 0
     try:
         row = conn.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()
         return int(row[0]) if row else 0
