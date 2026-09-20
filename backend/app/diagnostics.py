@@ -108,7 +108,8 @@ def analyze_diagnostics(
                 node.node_type == "Index Only Scan"
                 and node.heap_fetches > max(100, int(node.actual_rows * 0.25))
             )
-            if heavy_heap:
+            heavy_reads = node.shared_read_blocks >= 500 and node.shared_read_blocks > node.shared_hit_blocks
+            if heavy_heap or heavy_reads:
                 metric_label = "Heap fetches" if heavy_heap else "Shared reads"
                 metric_value = str(node.heap_fetches if heavy_heap else node.shared_read_blocks)
                 findings.append(
