@@ -13,7 +13,7 @@ def analyze_diagnostics(
 
     def visit(node: PlanNode) -> None:
         if node.actual_rows > 0 or node.plan_rows > 0:
-            if node.row_skew >= 10.0:
+            if node.row_skew >= 10.0 or (node.plan_rows >= 100 and node.row_skew <= 0.1):
                 sev = "critical" if (node.row_skew >= 50.0 or node.row_skew <= 0.02) else "warning"
                 direction = "underestimated" if node.row_skew >= 10.0 else "overestimated"
                 findings.append(
