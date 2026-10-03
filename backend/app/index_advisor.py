@@ -295,7 +295,7 @@ def recommend_indexes(
             continue
 
         idx_suffix = "_".join(key_columns[:4])
-        idx_name = f"idx_{table}_{idx_suffix}"
+        idx_name = f"idx_{table}_{idx_suffix}"[:63]
         key_sql = ", ".join(key_columns)
         ddl = f"CREATE INDEX CONCURRENTLY {idx_name} ON {table} ({key_sql})"
         if include_cols:
