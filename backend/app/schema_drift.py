@@ -59,6 +59,19 @@ def _classify_type_change(before_type: str, after_type: str) -> Optional[str]:
     if bm and a == "text":
         return "column_widened"
 
+    bn = _NUMERIC_RE.match(b)
+    an = _NUMERIC_RE.match(a)
+    if bn and an:
+        bp, bs = int(bn.group(1)), int(bn.group(2) or 0)
+        ap, as_ = int(an.group(1)), int(an.group(2) or 0)
+        if ap < bp or as_ < bs:
+            return "column_narrowed"
+        if ap > bp or as_ > bs:
+            return "column_widened"
+
+    if "timestamptz" in b and "timestamp" in a and "tz" not in a and "time zone" not in a:
+        return "column_narrowed"
+
     return "column_narrowed"
 
 
