@@ -203,7 +203,12 @@ def diff_schemas(
                 )
             else:
                 cidx = cidxs[iname]
-                if bidx.columns != cidx.columns or bidx.include_columns != cidx.include_columns:
+                if (
+                    bidx.columns != cidx.columns
+                    or bidx.include_columns != cidx.include_columns
+                    or bidx.unique != cidx.unique
+                    or (bidx.predicate or "") != (cidx.predicate or "")
+                ):
                     items.append(
                         SchemaDriftItem(
                             category="index_modified",
