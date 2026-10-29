@@ -96,11 +96,13 @@ def compare_plans(
 
     if time_delta > 0 and (baseline_time_ms == 0 or time_delta / max(0.1, baseline_time_ms) >= 0.15):
         regressions.append(f"Execution latency increased by {time_delta} ms")
-
+    elif time_delta < 0:
+        improvements.append(f"Execution latency improved by {abs(time_delta)} ms")
 
     if reads_delta > 0 and (reads_delta >= 50 or reads_delta > max(10, int(baseline_reads * 0.5))):
         regressions.append(f"Shared buffer reads spiked by +{reads_delta} blocks")
-
+    elif reads_delta < 0:
+        improvements.append(f"Shared buffer reads reduced by {abs(reads_delta)} blocks")
 
     if not _has_disk_sort(baseline_root) and _has_disk_sort(candidate_root):
         regressions.append("Candidate plan introduced an external disk sort")
