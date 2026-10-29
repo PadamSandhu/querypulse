@@ -468,3 +468,80 @@ def test_api_bad_requests_return_400(tmp_path: Path) -> None:
     assert resp2.status_code == 400
 
 
+def test_postgres_hash_join_and_bitmap_heap_parsing() -> None:
+    plan = {
+        "Plan": {
+            "Node Type": "Hash Join",
+            "Join Type": "Inner",
+            "Hash Cond": "(o.customer_id = c.id)",
+            "Startup Cost": 120.0,
+            "Total Cost": 680.5,
+            "Plan Rows": 400,
+            "Actual Rows": 395,
+            "Actual Total Time": 12.6,
+            "Plans": [
+                {
+                    "Node Type": "Bitmap Heap Scan",
+                    "Relation Name": "orders",
+                    "Alias": "o",
+                    "Total Cost": 340.0,
+                    "Plan Rows": 400,
+                    "Actual Rows": 395,
+                    "Actual Total Time": 6.1,
+                    "Shared Hit Blocks": 80,
+                    "Shared Read Blocks": 20,
+                    "Plans": [
+                        {
+                            "Node Type": "Bitmap Index Scan",
+                            "Index Name": "idx_orders_status",
+                            "Total Cost": 18.0,
+                            "Plan Rows": 400,
+                            "Actual Rows": 410,
+                            "Actual Total Time": 0.9,
+                        }
+                    ],
+                },
+                {
+                    "Node Type": "Hash",
+                    "Total Cost": 110.0,
+                    "Plan Rows": 200,
+                    "Actual Rows": 200,
+                    "Actual Total Time": 2.4,
+                    "Plans": [
+                        {
+                            "Node Type": "Seq Scan",
+                            "Relation Name": "customers",
+                            "Alias": "c",
+                            "Total Cost": 95.0,
+                            "Plan Rows": 200,
+                            "Actual Rows": 200,
+                            "Actual Total Time": 1.6,
+                        }
+                    ],
+                },
+            ],
+        }
+    }
+    parsed = parse_postgres_plan(plan)
+    assert parsed.root.node_type == "Hash Join"
+    assert parsed.root.hash_cond == "(o.customer_id = c.id)"
+    assert parsed.root.children[0].node_type == "Bitmap Heap Scan"
+    assert round(parsed.root.exclusive_time_ms, 1) == 4.1
+
+
+def test_postgres_zero_plan_rows_skew_guard() -> None:
+    parsed = parse_postgres_plan(
+        {
+            "Plan": {
+                "Node Type": "Seq Scan",
+                "Relation Name": "audit_events",
+                "Total Cost": 22.0,
+                "Plan Rows": 0,
+                "Actual Rows": 12,
+                "Actual Total Time": 0.4,
+            }
+        }
+    )
+    assert parsed.root.row_skew == 12.0
+
+
