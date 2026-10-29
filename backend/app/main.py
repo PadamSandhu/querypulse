@@ -172,6 +172,10 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
         store.save_schema_snapshot(record)
         return record
 
+    @application.get("/api/schema/snapshots", response_model=list[SchemaSnapshotRecord])
+    def list_schema_snapshots() -> list[SchemaSnapshotRecord]:
+        return store.list_schema_snapshots()
+
     @application.post("/api/schema/diff", response_model=SchemaDiffReport)
     def diff_schema_endpoint(payload: SchemaDiffRequest) -> SchemaDiffReport:
         baseline: Optional[SchemaSnapshotInput] = payload.baseline_snapshot
