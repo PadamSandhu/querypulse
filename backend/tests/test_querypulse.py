@@ -545,3 +545,53 @@ def test_postgres_zero_plan_rows_skew_guard() -> None:
     assert parsed.root.row_skew == 12.0
 
 
+def test_sqlite_covering_index_and_temp_btree_detection() -> None:
+    ddl = """
+    CREATE TABLE settlements (
+        id INTEGER PRIMARY KEY,
+        merchant_id INTEGER NOT NULL,
+        currency TEXT NOT NULL,
+        settled_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_settlements_covering ON settlements(merchant_id, currency, settled_at);
+    """
+    seed = "INSERT INTO settlements VALUES (1, 10, 'USD', '2026-06-01');"
+    covered = parse_sqlite_plan(
+        sql="SELECT currency, settled_at FROM settlements WHERE merchant_id = 10 ORDER BY currency, settled_at",
+        sqlite_ddl=ddl,
+        sqlite_seed_sql=seed,
+    )
+    assert covered.root.node_type == "Index Only Scan"
+    assert covered.root.index_name == "idx_settlements_covering"
+
+    temp_sort = parse_sqlite_plan(
+        sql="SELECT id, settled_at FROM settlements WHERE currency = 'USD' ORDER BY settled_at DESC",
+        sqlite_ddl=ddl,
+        sqlite_seed_sql=seed,
+    )
+    assert temp_sort.root.node_type == "Sort"
+    assert temp_sort.root.sort_method == "temp B-tree"
+
+
+def test_diagnostics_healthy_index_only_scan_is_clean() -> None:
+    parsed = parse_postgres_plan(
+        {
+            "Plan": {
+                "Node Type": "Index Only Scan",
+                "Relation Name": "customers",
+                "Index Name": "idx_customers_email",
+                "Total Cost": 8.4,
+                "Plan Rows": 10,
+                "Actual Rows": 12,
+                "Actual Loops": 1,
+                "Actual Total Time": 0.12,
+                "Heap Fetches": 0,
+                "Shared Hit Blocks": 4,
+                "Shared Read Blocks": 0,
+            }
+        }
+    )
+    findings = analyze_diagnostics(parsed.root)
+    assert findings == []
+
+
