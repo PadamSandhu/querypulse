@@ -595,3 +595,99 @@ def test_diagnostics_healthy_index_only_scan_is_clean() -> None:
     assert findings == []
 
 
+def test_diagnostics_nested_loop_below_threshold_does_not_trigger() -> None:
+    parsed = parse_postgres_plan(
+        {
+            "Plan": {
+                "Node Type": "Nested Loop",
+                "Total Cost": 24.0,
+                "Plan Rows": 15,
+                "Actual Rows": 15,
+                "Actual Total Time": 0.9,
+                "Plans": [
+                    {"Node Type": "Index Scan", "Relation Name": "orders", "Actual Rows": 15, "Plan Rows": 15, "Actual Loops": 1, "Actual Total Time": 0.3},
+                    {"Node Type": "Index Scan", "Relation Name": "customers", "Actual Rows": 1, "Plan Rows": 1, "Actual Loops": 15, "Actual Total Time": 0.02},
+                ],
+            }
+        }
+    )
+    findings = analyze_diagnostics(parsed.root)
+    assert all(f.rule_id != "NESTED_LOOP_AMPLIFICATION" for f in findings)
+
+
+def test_index_advisor_join_hash_cond_and_multi_table_recommendations() -> None:
+    parsed = parse_postgres_plan(
+        {
+            "Plan": {
+                "Node Type": "Hash Join",
+                "Hash Cond": "(l.batch_id = b.id)",
+                "Total Cost": 1200.0,
+                "Plan Rows": 300,
+                "Actual Rows": 300,
+                "Plans": [
+                    {
+                        "Node Type": "Seq Scan",
+                        "Relation Name": "ledger_entries",
+                        "Alias": "l",
+                        "Total Cost": 900.0,
+                        "Plan Rows": 300,
+                        "Actual Rows": 300,
+                        "Rows Removed by Filter": 12000,
+                        "Filter": "(l.currency = 'EUR')",
+                    },
+                    {
+                        "Node Type": "Seq Scan",
+                        "Relation Name": "batches",
+                        "Alias": "b",
+                        "Total Cost": 180.0,
+                        "Plan Rows": 50,
+                        "Actual Rows": 50,
+                        "Rows Removed by Filter": 400,
+                        "Filter": "(b.state = 'closed')",
+                    },
+                ],
+            }
+        }
+    )
+    sql = "SELECT l.id, l.amount_cents FROM ledger_entries l JOIN batches b ON l.batch_id = b.id WHERE l.currency = 'EUR' AND b.state = 'closed'"
+    recs = recommend_indexes(parsed.root, sql=sql)
+    tables = {r.table for r in recs}
+    assert "ledger_entries" in tables
+    assert "batches" in tables
+    ledger_rec = next(r for r in recs if r.table == "ledger_entries")
+    assert "currency" in ledger_rec.equality_columns
+    assert "batch_id" in ledger_rec.equality_columns
+
+
+def test_schema_drift_tables_and_columns_added_dropped() -> None:
+    baseline = SchemaSnapshotInput(
+        label="v1",
+        tables=[
+            TableSchema(name="legacy_tokens", columns=[ColumnDef(name="id", data_type="bigint")]),
+            TableSchema(
+                name="invoices",
+                columns=[
+                    ColumnDef(name="id", data_type="bigint"),
+                    ColumnDef(name="notes", data_type="text"),
+                ],
+            ),
+        ],
+    )
+    candidate = SchemaSnapshotInput(
+        label="v2",
+        tables=[
+            TableSchema(
+                name="invoices",
+                columns=[
+                    ColumnDef(name="id", data_type="bigint"),
+                    ColumnDef(name="tax_region", data_type="varchar(16)"),
+                ],
+            ),
+            TableSchema(name="refunds", columns=[ColumnDef(name="id", data_type="bigint")]),
+        ],
+    )
+    report = diff_schemas(baseline, candidate)
+    cats = {item.category for item in report.items}
+    assert cats == {"table_dropped", "table_added", "column_dropped", "column_added"}
+
+
