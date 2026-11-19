@@ -122,7 +122,7 @@ export function NodeHotspotCard({
                 className={clsx(
                   "finding-item",
                   finding.severity,
-
+                  finding.node_id === node.node_id && "focused"
                 )}
               >
                 <div className="finding-top">
