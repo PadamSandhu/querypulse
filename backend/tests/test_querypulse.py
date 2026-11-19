@@ -691,3 +691,93 @@ def test_schema_drift_tables_and_columns_added_dropped() -> None:
     assert cats == {"table_dropped", "table_added", "column_dropped", "column_added"}
 
 
+def test_plan_diff_detects_improvements_and_disk_sort_removal() -> None:
+    baseline = parse_postgres_plan(
+        {
+            "Plan": {
+                "Node Type": "Sort",
+                "Sort Method": "external merge",
+                "Sort Space Type": "Disk",
+                "Sort Space Used": 1800,
+                "Total Cost": 6200.0,
+                "Plan Rows": 400,
+                "Actual Rows": 400,
+                "Actual Total Time": 88.0,
+                "Shared Read Blocks": 600,
+                "Plans": [
+                    {
+                        "Node Type": "Seq Scan",
+                        "Relation Name": "invoices",
+                        "Total Cost": 5400.0,
+                        "Plan Rows": 400,
+                        "Actual Rows": 400,
+                        "Actual Total Time": 45.0,
+                    }
+                ],
+            },
+            "Execution Time": 90.0,
+        }
+    )
+    candidate = parse_postgres_plan(
+        {
+            "Plan": {
+                "Node Type": "Index Only Scan",
+                "Relation Name": "invoices",
+                "Index Name": "idx_invoices_esr",
+                "Total Cost": 28.0,
+                "Plan Rows": 400,
+                "Actual Rows": 400,
+                "Actual Total Time": 1.4,
+                "Shared Read Blocks": 2,
+            },
+            "Execution Time": 1.5,
+        }
+    )
+    report = compare_plans(
+        baseline.root,
+        candidate.root,
+        baseline.execution_time_ms,
+        candidate.execution_time_ms,
+        baseline.total_shared_reads,
+        candidate.total_shared_reads,
+    )
+    assert report.cost_delta < 0
+    assert report.buffer_reads_delta == -598
+    assert report.scan_transitions[0].regression is False
+    assert any("eliminated external disk sort" in msg for msg in report.improvements)
+
+
+def test_api_inline_compare_schema_list_and_missing_ids(tmp_path: Path) -> None:
+    app = create_app(str(tmp_path / "inline_qp.db"))
+    client = TestClient(app)
+
+    inline_compare = client.post(
+        "/api/plans/compare",
+        json={
+            "baseline_plan_json": _sample_pg_plan(),
+            "candidate_plan_json": {
+                "Plan": {
+                    "Node Type": "Index Scan",
+                    "Relation Name": "orders",
+                    "Total Cost": 45.0,
+                    "Actual Total Time": 1.2,
+                    "Plan Rows": 100,
+                    "Actual Rows": 105,
+                },
+                "Execution Time": 1.3,
+            },
+        },
+    )
+    assert inline_compare.status_code == 200
+    assert inline_compare.json()["cost_delta"] < 0
+
+    missing_compare = client.post(
+        "/api/plans/compare",
+        json={"baseline_plan_id": "plan_missing", "candidate_plan_id": "plan_missing_2"},
+    )
+    assert missing_compare.status_code == 404
+
+    snap_list = client.get("/api/schema/snapshots")
+    assert snap_list.status_code == 200
+    assert snap_list.json() == []
+
