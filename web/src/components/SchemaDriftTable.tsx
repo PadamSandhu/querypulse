@@ -160,7 +160,12 @@ export function SchemaDriftTable({ initialReport = null }: SchemaDriftTableProps
             </div>
           </div>
 
-          <div className="table-wrapper drift-table-wrapper">
+          <div
+            className="table-wrapper drift-table-wrapper"
+            tabIndex={0}
+            role="region"
+            aria-label="Schema drift findings"
+          >
             <table className="drift-table">
               <thead>
                 <tr>
