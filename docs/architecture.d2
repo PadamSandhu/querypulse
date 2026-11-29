@@ -1,0 +1,18 @@
+direction: down
+
+pg: Postgres EXPLAIN JSON
+sqlite: SQLite EXPLAIN QUERY PLAN
+norm: Operator Tree Normalizer
+skew: "Row-Skew & Spill Advisor"
+esr: ESR Index Recommender
+drift: Schema Drift Diff
+ui: React SQL Workbench
+
+pg -> norm: parse JSON plan
+sqlite -> norm: run EXPLAIN
+norm -> skew: actual vs est rows
+norm -> esr: filter & sort cols
+norm -> drift: snapshot compare
+skew -> ui: hotspot alerts
+esr -> ui: DDL suggestions
+drift -> ui: column & index diffs

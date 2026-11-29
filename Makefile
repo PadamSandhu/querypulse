@@ -3,7 +3,7 @@
 setup:
 	python3 -m venv .venv
 	.venv/bin/pip install -r requirements.txt
-	cd web && npm install --no-package-lock
+	cd web && npm install
 
 test:
 	.venv/bin/pytest -v

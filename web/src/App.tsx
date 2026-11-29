@@ -413,11 +413,10 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand-block">
-          <div className="brand-mark">QP</div>
           <div>
             <h1>QueryPulse</h1>
             <p className="brand-tagline">
-              SQL Execution-Plan Visualizer · ESR Index Advisor · Schema Drift Analyzer
+              PostgreSQL &amp; SQLite Execution-Plan Workbench
             </p>
           </div>
         </div>
@@ -592,7 +591,7 @@ export default function App() {
             <div className="kpi-card">
               <span className="kpi-label">Hotspots / DDL</span>
               <strong className="mono-metric">
-                {analysis.diagnostics.length} alerts · {analysis.recommendations.length} indexes
+                {analysis.diagnostics.length} alerts / {analysis.recommendations.length} indexes
               </strong>
             </div>
           </section>
