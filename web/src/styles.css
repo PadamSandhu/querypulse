@@ -687,6 +687,27 @@ tbody th {
   color: var(--text);
 }
 
+@container (width < 620px) {
+  .drift-table,
+  .drift-table thead,
+  .drift-table tbody,
+  .drift-table tr,
+  .drift-table th,
+  .drift-table td {
+    display: block;
+  }
+
+  .drift-table thead {
+    display: none;
+  }
+
+  .drift-table tr {
+    margin-block-end: 10px;
+    border-bottom: 2px solid var(--border);
+    padding: 6px 0;
+  }
+}
+
 .drift-summary-bar {
   display: flex;
   flex-wrap: wrap;
